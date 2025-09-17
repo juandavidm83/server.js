@@ -1,0 +1,265 @@
+<!--
+Archivo: form-with-signature.html
+Descripción: formulario público que permite dibujar/adjuntar una firma y enviarla al servidor.
+Incluye: Canvas para firma, botones (Limpiar, Deshacer, Descargar), envío vía fetch a /upload
+
+También se incluye un ejemplo de servidor Node.js (server.js) más abajo en un bloque de comentario.
+-->
+
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Formulario público con firma</title>
+  <style>
+    :root{--bg:#f7fafc;--card:#ffffff;--accent:#0ea5a4}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial; background:var(--bg); margin:0; padding:24px;}
+    .container{max-width:900px;margin:0 auto;background:var(--card);padding:20px;border-radius:12px;box-shadow:0 6px 20px rgba(10,10,10,0.06)}
+    h1{margin:0 0 12px;font-size:20px}
+    label{display:block;margin-top:12px;font-weight:600}
+    input[type=text], input[type=email], textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #e6e9ef;margin-top:6px}
+    .sig-wrap{border:1px dashed #d6d9e0;border-radius:8px;padding:8px;margin-top:8px}
+    canvas{width:100%;height:200px;background:#fff;border-radius:6px;touch-action: none}
+    .controls{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+    button{padding:8px 12px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+    button.secondary{background:#64748b}
+    .small{padding:6px 10px;font-size:14px}
+    .status{margin-top:12px}
+    .preview{margin-top:12px}
+    @media(min-width:700px){canvas{height:220px}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Formulario con firma</h1>
+    <p>Rellena tus datos y firma directamente en el recuadro (o sube una imagen). Al enviar se guardará la firma junto con el formulario.</p>
+
+    <form id="mainForm">
+      <label for="name">Nombre</label>
+      <input id="name" name="name" type="text" required />
+
+      <label for="email">Correo electrónico</label>
+      <input id="email" name="email" type="email" required />
+
+      <label for="note">Mensaje (opcional)</label>
+      <textarea id="note" name="note" rows="3"></textarea>
+
+      <label>Firma (dibuja o <span style="font-weight:600">sube</span> imagen)</label>
+      <div class="sig-wrap">
+        <canvas id="sigCanvas"></canvas>
+        <div class="controls">
+          <button id="clearBtn" type="button" class="secondary small">Limpiar</button>
+          <button id="undoBtn" type="button" class="secondary small">Deshacer</button>
+          <button id="downloadBtn" type="button" class="small">Descargar PNG</button>
+
+          <label style="display:inline-block;align-self:center">
+            <input id="uploadInput" type="file" accept="image/*,.pdf" style="display:none"> 
+            <button id="uploadBtn" type="button" class="secondary small">Subir imagen</button>
+          </label>
+
+          <select id="penSize" title="Grosor" style="margin-left:auto;padding:6px;border-radius:6px">
+            <option value="2">Grosor 2</option>
+            <option value="4" selected>Grosor 4</option>
+            <option value="6">Grosor 6</option>
+            <option value="10">Grosor 10</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="preview" id="previewArea"></div>
+
+      <div style="margin-top:16px;display:flex;gap:8px;align-items:center">
+        <button id="submitBtn" type="submit">Enviar formulario</button>
+        <div id="status" class="status" aria-live="polite"></div>
+      </div>
+    </form>
+
+    <small style="display:block;margin-top:12px;color:#6b7280">Nota: este ejemplo envía la firma al endpoint <code>/upload</code>. Implementa el servidor para recibir y almacenar el archivo.</small>
+  </div>
+
+  <!-- Signature Pad from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.0.0/dist/signature_pad.umd.min.js"></script>
+  <script>
+    // Init canvas and signature pad
+    const canvas = document.getElementById('sigCanvas');
+    const signaturePad = new SignaturePad(canvas, { backgroundColor: 'rgba(255,255,255,0)', penColor: 'black' });
+
+    function resizeCanvas(){
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      const w = canvas.offsetWidth;
+      const h = canvas.offsetHeight;
+      canvas.width = Math.floor(w * ratio);
+      canvas.height = Math.floor(h * ratio);
+      canvas.getContext('2d').scale(ratio, ratio);
+      // If you want to keep drawing after resize, you could redraw saved data here.
+      signaturePad.clear();
+    }
+
+    // Initial resize
+    window.addEventListener('resize', resizeCanvas);
+    // small timeout to ensure CSS applied
+    setTimeout(resizeCanvas, 50);
+
+    // Controls
+    document.getElementById('clearBtn').addEventListener('click', ()=> signaturePad.clear());
+    document.getElementById('undoBtn').addEventListener('click', ()=>{
+      const data = signaturePad.toData();
+      if (data.length){ data.pop(); signaturePad.fromData(data); }
+    });
+    document.getElementById('penSize').addEventListener('change', (e)=> signaturePad.maxWidth = Number(e.target.value));
+
+    // Download
+    document.getElementById('downloadBtn').addEventListener('click', ()=>{
+      if (signaturePad.isEmpty()){ alert('No hay firma para descargar'); return }
+      const dataURL = signaturePad.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataURL;
+      a.download = 'firma.png';
+      a.click();
+    });
+
+    // Upload an image instead of drawing
+    const uploadInput = document.getElementById('uploadInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const previewArea = document.getElementById('previewArea');
+    uploadBtn.addEventListener('click', ()=> uploadInput.click());
+    uploadInput.addEventListener('change', async (e)=>{
+      const file = e.target.files[0];
+      if (!file) return;
+      // show preview
+      const url = URL.createObjectURL(file);
+      previewArea.innerHTML = `<p style="margin:6px 0">Vista previa de la imagen subida:</p><img src="${url}" style="max-width:320px;border-radius:6px;border:1px solid #e6e9ef" />`;
+      // load into canvas (optional): we'll draw the image centered and scaled
+      const img = new Image(); img.onload = ()=>{
+        const ctx = canvas.getContext('2d');
+        // clear existing signature and draw image as background
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        // scale keeping aspect ratio to fit canvas CSS size
+        const destW = canvas.width / (window.devicePixelRatio || 1);
+        const destH = canvas.height / (window.devicePixelRatio || 1);
+        // draw image into the canvas element (scaled to CSS px)
+        ctx.drawImage(img, 0, 0, destW, destH);
+        // important: notify signaturePad of the visual change by capturing the image as dataurl
+        // then restoring as an image - effectively treating upload as a signature image
+        const dataUrl = canvas.toDataURL('image/png');
+        signaturePad.clear();
+        const img2 = new Image(); img2.onload = ()=>{
+          ctx.clearRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(img2,0,0,destW,destH);
+          // create an invisible layer: we don't want users to draw on top; if you do, allow it
+        };
+        img2.src = dataUrl;
+      };
+      img.src = url;
+    });
+
+    // Form submission - send form fields + signature as file via FormData
+    const form = document.getElementById('mainForm');
+    const status = document.getElementById('status');
+
+    form.addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      status.textContent = 'Preparando envío...';
+
+      const fd = new FormData();
+      fd.append('name', document.getElementById('name').value);
+      fd.append('email', document.getElementById('email').value);
+      fd.append('note', document.getElementById('note').value);
+
+      // If pad is empty, offer to continue without signature
+      if (signaturePad.isEmpty()){
+        if (!confirm('No detecto firma. ¿Deseas enviar el formulario sin firma?')){
+          status.textContent = 'Envío cancelado';
+          return;
+        }
+      } else {
+        // convert to blob and append
+        await new Promise(resolve => signaturePad.toBlob((blob)=>{
+          // name the file with timestamp
+          const filename = `signature_${Date.now()}.png`;
+          fd.append('signature', blob, filename);
+          resolve();
+        }));
+      }
+
+      status.textContent = 'Enviando...';
+
+      try{
+        const resp = await fetch('/upload', { method: 'POST', body: fd });
+        if (!resp.ok) throw new Error(await resp.text());
+        const json = await resp.json();
+        status.textContent = 'Envío exitoso ✅';
+        // show server response (id / url)
+        previewArea.innerHTML = `<p>Respuesta del servidor: ${JSON.stringify(json)}</p>`;
+        form.reset(); signaturePad.clear();
+      }catch(err){
+        console.error(err);
+        status.textContent = 'Error en el envío: ' + (err.message||err);
+      }
+    });
+  </script>
+
+  <!--
+  ---------- EJEMPLO DE SERVER (Node.js + Express) ----------
+  Guarda esto en server.js y ejecuta: node server.js
+
+  Requisitos: npm init -y
+  npm install express multer cors
+
+  Código (copiar en server.js):
+  -------------------------------------------------------------
+  const express = require('express');
+  const multer = require('multer');
+  const path = require('path');
+  const fs = require('fs');
+  const cors = require('cors');
+
+  const app = express();
+  app.use(cors());
+
+  // Carpeta para guardar uploads
+  const UPLOAD_DIR = path.join(__dirname, 'uploads');
+  if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR);
+
+  const storage = multer.diskStorage({
+    destination: (req,file,cb)=> cb(null, UPLOAD_DIR),
+    filename: (req,file,cb)=> cb(null, Date.now() + '_' + file.originalname)
+  });
+  const upload = multer({ storage });
+
+  app.post('/upload', upload.single('signature'), (req,res)=>{
+    // req.file -> archivo de la firma (si fue enviado)
+    // req.body -> otros campos del formulario
+    const record = {
+      name: req.body.name,
+      email: req.body.email,
+      note: req.body.note,
+      signatureFile: req.file ? req.file.filename : null,
+      receivedAt: new Date().toISOString()
+    };
+    // Aquí puedes guardar record en DB. Como demo, lo devolvemos.
+    res.json({ ok: true, record });
+  });
+
+  // Servir el html en desarrollo (opcional)
+  app.use(express.static(__dirname));
+
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, ()=> console.log(`Server listening on http://localhost:${PORT}`));
+  -------------------------------------------------------------
+
+  Instrucciones:
+  1) Coloca este form-with-signature.html y server.js en la misma carpeta.
+  2) npm install express multer cors
+  3) node server.js
+  4) Abre http://localhost:3000/form-with-signature.html
+
+  Notas de seguridad y producción:
+  - Valida tamaño y tipo de archivo en el servidor.
+  - Usa HTTPS en producción.
+  - Si necesitas validez legal de la firma, usa soluciones con certificación o firma digital avanzada.
+  -->
+
+</body>
+</html>
